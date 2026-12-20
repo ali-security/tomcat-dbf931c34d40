@@ -292,6 +292,24 @@ public class TestRequestGetContextPath {
     }
 
 
+    /*
+     * A long run of adjacent slashes after the context path must not make the derivation of the context path (used by
+     * AsyncContext.dispatch()) quadratic. Each slash in the run must not be treated as the end of a new candidate.
+     */
+    @Test(timeout = 30000)
+    public void testGetContextPathLongRunOfSlashes() {
+        String slashes = "/".repeat(100000);
+        doTestGetContextPath("/examples", "/examples/x" + slashes + "../../examples/async/async0",
+                "/examples/x" + slashes + "../../examples");
+    }
+
+
+    @Test(timeout = 30000)
+    public void testGetContextPathLongRunOfSlashesWithinContext() {
+        doTestGetContextPath("/examples", "/examples" + "/".repeat(100000) + "async/async0", "/examples");
+    }
+
+
     private static void doTestGetContextPath(String canonicalContextPath, String requestUri, String expected,
             String encodedSolidusHandling, String encodedReverseSolidusHandling) {
         Connector connector = new Connector();
