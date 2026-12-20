@@ -35,7 +35,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
-import org.junit.Ignore;
 import org.junit.Test;
 import org.junit.runners.Parameterized.Parameters;
 
@@ -142,12 +141,6 @@ public class TestHttp2Sendfile extends Http2TestBase {
      * the backlog since, if it does, window the client grants later is allocated to the dead stream and is not
      * available to other streams.
      */
-    /*
-     * Seal: this test depends on the removal of reset streams from the connection backlog in
-     * Http2UpgradeHandler.replaceStream, which is delivered by the separate CVE-2026-68763 patch applied later in this
-     * patch stack. It cannot pass at this point of the stack, so it is excluded here.
-     */
-    @Ignore("Requires the CVE-2026-68763 replaceStream backlog cleanup, applied by a later patch")
     @Test
     public void testSendfileResetWhileInBacklog() throws Exception {
         // Connection window remaining after the response to the initial upgrade request
