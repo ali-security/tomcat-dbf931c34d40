@@ -21,7 +21,9 @@ import java.io.FileOutputStream;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.io.StringReader;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -1646,6 +1648,109 @@ public class TestWebdavServlet extends TomcatBaseTest {
         client.connect();
         client.processRequest(true);
         Assert.assertEquals(WebdavStatus.SC_REQUEST_TOO_LONG, client.getStatusCode());
+    }
+
+
+    /*
+     * The special directories (WEB-INF and META-INF) must not be copied by COPY or MOVE when access to them is
+     * disabled. A recursive copy (e.g. of the web application root) reaches them as children of the source collection
+     * so they must be skipped there too, otherwise their content could be exposed at a location that is not protected.
+     */
+    @Test
+    public void testCopySkipsSpecialPaths() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        // Create a temp webapp that can be safely written to
+        File tempWebapp = new File(getTemporaryDirectory(), "webdav-copyspecial" + UUID.randomUUID());
+        Assert.assertTrue(new File(tempWebapp, "WEB-INF").mkdirs());
+        Assert.assertTrue(new File(tempWebapp, "META-INF").mkdirs());
+        try (FileWriter fw = new FileWriter(new File(tempWebapp, "WEB-INF/web.xml"))) {
+            fw.write("<web>secret</web>");
+        }
+        try (FileWriter fw = new FileWriter(new File(tempWebapp, "META-INF/context.xml"))) {
+            fw.write("<context>secret</context>");
+        }
+        try (FileWriter fw = new FileWriter(new File(tempWebapp, "public.txt"))) {
+            fw.write(CONTENT);
+        }
+
+        Context ctxt = tomcat.addContext("", tempWebapp.getAbsolutePath());
+        WebdavServlet servlet = new WebdavServlet();
+        Wrapper webdavServlet = Tomcat.addServlet(ctxt, "webdav", servlet);
+        webdavServlet.addInitParameter("listings", "true");
+        webdavServlet.addInitParameter("readonly", "false");
+        webdavServlet.setLoadOnStartup(1);
+        ctxt.addServletMappingDecoded("/*", "webdav");
+        tomcat.start();
+
+        Client client = new Client();
+        client.setPort(getPort());
+
+        // COPY and MOVE with a special directory as the source are refused
+        doCopyOrMove(client, "COPY", "/WEB-INF", "/exposed");
+        Assert.assertEquals(HttpServletResponse.SC_NOT_FOUND, client.getStatusCode());
+        doCopyOrMove(client, "MOVE", "/META-INF", "/exposed");
+        Assert.assertEquals(HttpServletResponse.SC_NOT_FOUND, client.getStatusCode());
+
+        // COPY and MOVE with a special directory as the destination are refused
+        doCopyOrMove(client, "COPY", "/public.txt", "/WEB-INF/public.txt");
+        Assert.assertEquals(HttpServletResponse.SC_FORBIDDEN, client.getStatusCode());
+        doCopyOrMove(client, "MOVE", "/public.txt", "/META-INF/public.txt");
+        Assert.assertEquals(HttpServletResponse.SC_FORBIDDEN, client.getStatusCode());
+        Assert.assertFalse(new File(tempWebapp, "WEB-INF/public.txt").exists());
+        Assert.assertFalse(new File(tempWebapp, "META-INF/public.txt").exists());
+        Assert.assertTrue(new File(tempWebapp, "public.txt").exists());
+
+        /*
+         * The copy of the members of a collection (as used for a COPY or MOVE of the web application root) must skip
+         * the special directories.
+         */
+        Method copyResource = WebdavServlet.class.getDeclaredMethod("copyResource", Map.class, String.class,
+                String.class, boolean.class);
+        copyResource.setAccessible(true);
+
+        // A normal resource is copied
+        Map<String,Integer> errorList = new LinkedHashMap<>();
+        Assert.assertEquals(Boolean.TRUE, copyResource.invoke(servlet, errorList, "/public.txt", "/public2.txt",
+                Boolean.TRUE));
+        Assert.assertTrue(errorList.isEmpty());
+        Assert.assertTrue(new File(tempWebapp, "public2.txt").isFile());
+
+        // The special directories are skipped
+        errorList = new LinkedHashMap<>();
+        Assert.assertEquals(Boolean.TRUE, copyResource.invoke(servlet, errorList, "/WEB-INF", "/exposed-web-inf",
+                Boolean.TRUE));
+        Assert.assertTrue(errorList.isEmpty());
+        errorList = new LinkedHashMap<>();
+        Assert.assertEquals(Boolean.TRUE, copyResource.invoke(servlet, errorList, "/META-INF", "/exposed-meta-inf",
+                Boolean.TRUE));
+        Assert.assertTrue(errorList.isEmpty());
+
+        Assert.assertFalse(new File(tempWebapp, "exposed-web-inf").exists());
+        Assert.assertFalse(new File(tempWebapp, "exposed-meta-inf").exists());
+
+        ByteChunk res = new ByteChunk();
+        int rc = getUrl("http://localhost:" + getPort() + "/exposed-web-inf/web.xml", res, null);
+        Assert.assertEquals(HttpServletResponse.SC_NOT_FOUND, rc);
+        res.recycle();
+        rc = getUrl("http://localhost:" + getPort() + "/exposed-meta-inf/context.xml", res, null);
+        Assert.assertEquals(HttpServletResponse.SC_NOT_FOUND, rc);
+    }
+
+
+    private void doCopyOrMove(Client client, String method, String source, String destination) throws Exception {
+        client.reset();
+        // @formatter:off
+        client.setRequest(new String[] {
+                method + " " + source + " HTTP/1.1" + CRLF +
+                "Host: localhost:" + getPort() + CRLF +
+                "Destination: http://localhost:" + getPort() + destination + CRLF +
+                "Connection: Close" + CRLF +
+                CRLF
+                });
+        // @formatter:on
+        client.connect();
+        client.processRequest(true);
     }
 
 
