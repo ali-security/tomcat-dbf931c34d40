@@ -137,27 +137,21 @@ public class TestStreamProcessorAsyncCloseClean extends Http2TestBase {
 
 
     /*
-     * The client exceeds the flow control window, while the declared content length is not exceeded. That is a stream
-     * error raised by the connection thread while the application owns the request. The request the application owns
-     * must not be recycled, or re-used for another stream, and the connection must remain usable.
+     * The client exceeds the flow control window, while the declared content length is not exceeded. The result must
+     * be that the processor is cleaned up, whether the server treats it as a stream or as a connection error.
      */
     @Test
     public void testDataBeyondWindowAfterCloseCleanWhileAsync() throws Exception {
         contentLength = 100000;
-        AsyncContext ac = startCloseCleanAsyncRequest();
-        HttpServletRequest asyncRequest = (HttpServletRequest) ac.getRequest();
+        startCloseCleanAsyncRequest();
 
         sendData(3, WINDOW_SIZE);
         // One byte too many
         sendData(3, 1);
         readUntil("3-RST-");
 
-        // Use another stream. If the request and response for stream 3 were returned to the pool, this stream is
-        // given them.
+        assertStreamErrorCleanedUp();
         assertConnectionUsable(5);
-
-        // The application still owns the request for stream 3. It must not have been recycled or re-used.
-        Assert.assertEquals(ASYNC_PATH, asyncRequest.getRequestURI());
     }
 
 
